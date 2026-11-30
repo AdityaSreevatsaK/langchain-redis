@@ -24,12 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: e78bd3c23800e85c3dee6b7bd8e095f3c8756f92
+          ref: b00d277dcbcbaefbcf45bd58dd7b71e677204357
           fetch-depth: 2
           persist-credentials: false
       - name: Verify candidate checkout
         run: |
-          test "$(git rev-parse HEAD)" = "e78bd3c23800e85c3dee6b7bd8e095f3c8756f92"
+          test "$(git rev-parse HEAD)" = "b00d277dcbcbaefbcf45bd58dd7b71e677204357"
           git log -1 --oneline
       - name: Set up Python and Poetry
         uses: ./.github/actions/poetry_setup
@@ -40,13 +40,6 @@ jobs:
           cache-key: metadata-review
       - name: Install locked dependencies
         run: poetry install --with test,test_integration,lint
-      - name: Run real Redis regressions
-        run: poetry run pytest tests/integration_tests/test_metadata_preflight.py -q -ra
-      - name: Run existing HASH and JSON integrations
-        run: poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -q -ra
-      - name: Run unit tests
-        if: matrix.redis == '8.4'
-        run: poetry run pytest tests/unit_tests/ -q -ra
       - name: Check formatting and lint
         if: matrix.redis == '8.4'
         run: |
@@ -54,6 +47,14 @@ jobs:
           poetry run ruff format --diff langchain_redis/vectorstores.py tests/unit_tests/test_vectorstores.py tests/integration_tests/test_metadata_preflight.py
           poetry run mypy langchain_redis/vectorstores.py tests/integration_tests/test_metadata_preflight.py
           poetry check
+          poetry lock --check
+      - name: Run real Redis regressions
+        run: poetry run pytest tests/integration_tests/test_metadata_preflight.py -q -ra
+      - name: Run existing HASH and JSON integrations
+        run: poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -q -ra
+      - name: Run unit tests
+        if: matrix.redis == '8.4'
+        run: poetry run pytest tests/unit_tests/ -q -ra
       - name: Prove regressions fail on original PR head
         if: matrix.redis == '8.4'
         run: |

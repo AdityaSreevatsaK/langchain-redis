@@ -30,7 +30,7 @@ def make_store(
             index_name=index_name,
             redis_url=redis_url,
             storage_type=storage_type,
-            index_schema=schema,
+            schema=schema,
             embedding_dimensions=8,
         )
     return RedisVectorStore(DeterministicFakeEmbedding(size=8), config=config)
@@ -163,7 +163,9 @@ def test_json_wildcard_numeric_path(redis_url: str) -> None:
         redis_url,
         [{"name": "score", "type": "numeric", "path": "$.items[*].score"}],
     )
-    metadata = {"items": [{"score": 2}, {"score": True}]}
+    metadata: dict[str, list[dict[str, int]]] = {
+        "items": [{"score": 2}, {"score": True}]
+    }
     try:
         ids = store.add_texts(["example"], metadatas=[metadata])
         record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
