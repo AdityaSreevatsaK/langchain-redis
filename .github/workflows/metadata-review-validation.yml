@@ -1,0 +1,73 @@
+name: Metadata preflight review validation
+
+on:
+  push:
+    branches:
+      - validation/245-review-20261130
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        redis: ["8.2", "8.4"]
+    defaults:
+      run:
+        working-directory: libs/redis
+    env:
+      REDIS_IMAGE: redis:${{ matrix.redis }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 302047ba648cb55e04f59869643022b101ed5ad9
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "302047ba648cb55e04f59869643022b101ed5ad9"
+          git log -1 --oneline
+      - name: Set up Python and Poetry
+        uses: ./.github/actions/poetry_setup
+        with:
+          python-version: "3.12"
+          poetry-version: "1.7.1"
+          working-directory: libs/redis
+          cache-key: metadata-review
+      - name: Install locked dependencies
+        run: poetry install --with test,test_integration,lint
+      - name: Run real Redis regressions
+        run: poetry run pytest tests/integration_tests/test_metadata_preflight.py -q -ra
+      - name: Run existing HASH and JSON integrations
+        run: poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -q -ra
+      - name: Run unit tests
+        if: matrix.redis == '8.4'
+        run: poetry run pytest tests/unit_tests/ -q -ra
+      - name: Check formatting and lint
+        if: matrix.redis == '8.4'
+        run: |
+          poetry run ruff check langchain_redis/vectorstores.py tests/unit_tests/test_vectorstores.py tests/integration_tests/test_metadata_preflight.py
+          poetry run ruff format --diff langchain_redis/vectorstores.py tests/unit_tests/test_vectorstores.py tests/integration_tests/test_metadata_preflight.py
+          poetry run mypy langchain_redis/vectorstores.py tests/integration_tests/test_metadata_preflight.py
+          poetry check
+      - name: Prove regressions fail on original PR head
+        if: matrix.redis == '8.4'
+        run: |
+          git checkout HEAD^ -- langchain_redis/vectorstores.py
+          set +e
+          poetry run pytest tests/integration_tests/test_metadata_preflight.py -k "json_native_boolean or json_numeric_tuple or json_nested_tag_path or boolean_tag_scalar_and_list" --junitxml=/tmp/original.xml -q
+          result=$?
+          set -e
+          test "$result" = 1
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          suites = ET.parse("/tmp/original.xml").getroot()
+          failures = list(suites.iter("failure"))
+          errors = list(suites.iter("error"))
+          assert failures and not errors, (len(failures), len(errors))
+          print(f"Original head: {len(failures)} expected regression failures")
+          PY
