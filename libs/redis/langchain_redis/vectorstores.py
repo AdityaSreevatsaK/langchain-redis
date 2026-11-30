@@ -737,9 +737,7 @@ class RedisVectorStore(VectorStore):
             if field is None and any(isinstance(item, (dict, list)) for item in value):
                 continue
             separator = self._tag_separator(field.name if field is not None else name)
-            fields[name] = separator.join(
-                self._encode_tag_item(item) for item in value
-            )
+            fields[name] = separator.join(self._encode_tag_item(item) for item in value)
         return fields
 
     def add_texts(
@@ -864,9 +862,7 @@ class RedisVectorStore(VectorStore):
         for metadata in metadatas or [{}] * len(texts_list):
             try:
                 serialized = (
-                    json.dumps(metadata)
-                    if has_metadata_json_field or is_json
-                    else None
+                    json.dumps(metadata) if has_metadata_json_field or is_json else None
                 )
             except (TypeError, ValueError) as exc:
                 raise ValueError("metadata must be JSON serialisable") from exc

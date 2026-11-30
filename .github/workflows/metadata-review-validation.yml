@@ -24,12 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 302047ba648cb55e04f59869643022b101ed5ad9
+          ref: e78bd3c23800e85c3dee6b7bd8e095f3c8756f92
           fetch-depth: 2
           persist-credentials: false
       - name: Verify candidate checkout
         run: |
-          test "$(git rev-parse HEAD)" = "302047ba648cb55e04f59869643022b101ed5ad9"
+          test "$(git rev-parse HEAD)" = "e78bd3c23800e85c3dee6b7bd8e095f3c8756f92"
           git log -1 --oneline
       - name: Set up Python and Poetry
         uses: ./.github/actions/poetry_setup
