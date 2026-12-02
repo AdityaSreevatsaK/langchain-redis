@@ -23,12 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 59e5cedc0350c132fe76c06c5da4d329375a38f2
+          ref: 660b66fc3d14ad5109ebb78f38771bedee7705e2
           fetch-depth: 2
           persist-credentials: false
       - name: Verify candidate
         run: |
-          test "$(git rev-parse HEAD)" = "59e5cedc0350c132fe76c06c5da4d329375a38f2"
+          test "$(git rev-parse HEAD)" = "660b66fc3d14ad5109ebb78f38771bedee7705e2"
           git diff --check HEAD^ HEAD
           test ! -e tests/integration_tests/test_metadata_preflight.py
       - name: Set up Python and Poetry
