@@ -1,0 +1,92 @@
+name: Metadata preflight second review validation
+
+on:
+  push:
+    branches: [validation/245-review-round2-20261202]
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        redis: ["8.2", "8.4"]
+    defaults:
+      run:
+        working-directory: libs/redis
+    env:
+      REDIS_IMAGE: redis:${{ matrix.redis }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 59e5cedc0350c132fe76c06c5da4d329375a38f2
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "59e5cedc0350c132fe76c06c5da4d329375a38f2"
+          git diff --check HEAD^ HEAD
+          test ! -e tests/integration_tests/test_metadata_preflight.py
+      - name: Set up Python and Poetry
+        uses: ./.github/actions/poetry_setup
+        with:
+          python-version: "3.12"
+          poetry-version: "1.7.1"
+          working-directory: libs/redis
+          cache-key: metadata-review
+      - name: Install locked dependencies
+        run: poetry install --with test,test_integration,lint
+      - name: Run consolidated real Redis integration tests
+        run: |
+          poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -q -ra --junitxml="$RUNNER_TEMP/integration.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "integration.xml")).getroot()
+          cases = [c for c in root.iter("testcase") if c.attrib["name"].startswith("test_metadata_preflight_")]
+          assert len(cases) == 22, len(cases)
+          assert all(len(c) == 0 for c in cases)
+          print(f"All {len(cases)} consolidated metadata regression cases passed")
+          PY
+      - name: Run unit tests
+        if: matrix.redis == '8.4'
+        run: poetry run pytest tests/unit_tests/ -q -ra
+      - name: Verify prior-head failures
+        if: matrix.redis == '8.4'
+        run: |
+          git checkout HEAD^ -- langchain_redis/vectorstores.py
+          status=0
+          poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -k metadata_preflight --junitxml="$RUNNER_TEMP/original.xml" -q -ra || status=$?
+          git restore --source=HEAD --staged --worktree langchain_redis/vectorstores.py
+          test "$status" = 1
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "original.xml")).getroot()
+          cases = list(root.iter("testcase"))
+          failed = [c.attrib["name"] for c in cases if c.find("failure") is not None]
+          errors = [c for c in cases if c.find("error") is not None]
+          assert len(cases) == 22 and not errors, (len(cases), len(errors))
+          assert len(failed) == 5, failed
+          assert sum("json_numeric_tuple" in c for c in failed) == 2
+          assert all(any(name in c for c in failed) for name in ("nullable_nested_numeric_array", "tag_with_unsupported_path", "preserved_tag_array"))
+          print("Five expected failures on previous PR head:", failed)
+          PY
+      - name: Lint
+        if: always() && matrix.redis == '8.4'
+        run: poetry run ruff check langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
+      - name: Formatting
+        if: always() && matrix.redis == '8.4'
+        run: poetry run ruff format --diff langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
+      - name: Types
+        if: always() && matrix.redis == '8.4'
+        run: poetry run mypy langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
+      - name: Check dependency metadata
+        if: always() && matrix.redis == '8.4'
+        run: |
+          poetry check
+          poetry lock --check
