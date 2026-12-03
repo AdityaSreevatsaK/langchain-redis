@@ -1,12 +1,9 @@
-name: Metadata preflight second review validation
-
+name: Metadata preflight upstream reconciliation
 on:
   push:
     branches: [validation/245-review-20261130]
-
 permissions:
   contents: read
-
 jobs:
   integration:
     runs-on: ubuntu-latest
@@ -23,70 +20,49 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 660b66fc3d14ad5109ebb78f38771bedee7705e2
+          ref: e83f3af41fec9c0fd7c43e7f8876db30347a6105
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify candidate
+      - name: Verify exact reconciliation and both parents
         run: |
-          test "$(git rev-parse HEAD)" = "660b66fc3d14ad5109ebb78f38771bedee7705e2"
-          git diff --check HEAD^ HEAD
-          test ! -e tests/integration_tests/test_metadata_preflight.py
+          test "$(git rev-parse HEAD)" = "e83f3af41fec9c0fd7c43e7f8876db30347a6105"
+          test "$(git rev-parse HEAD^1)" = "660b66fc3d14ad5109ebb78f38771bedee7705e2"
+          test "$(git rev-parse HEAD^2)" = "549da6ae84d2786694b9ab4c42ef11aacb363568"
+          git diff --check HEAD^2 HEAD
+          git diff --stat HEAD^2 HEAD
       - name: Set up Python and Poetry
         uses: ./.github/actions/poetry_setup
         with:
           python-version: "3.12"
           poetry-version: "1.7.1"
           working-directory: libs/redis
-          cache-key: metadata-review
+          cache-key: metadata-reconciliation
       - name: Install locked dependencies
         run: poetry install --with test,test_integration,lint
-      - name: Run consolidated real Redis integration tests
+      - name: Check dependency metadata
         run: |
-          poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -q -ra --junitxml="$RUNNER_TEMP/integration.xml"
+          poetry check
+          poetry lock --check
+      - name: Validate metadata and upstream HASH read regressions
+        run: |
+          poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py tests/integration_tests/test_decode_responses_client.py tests/integration_tests/test_filter_operations.py -m 'not requires_api_keys' -q -ra --junitxml="$RUNNER_TEMP/reconciled.xml"
           python - <<'PY'
           import os
           import xml.etree.ElementTree as ET
-          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "integration.xml")).getroot()
+          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "reconciled.xml")).getroot()
           cases = [c for c in root.iter("testcase") if c.attrib["name"].startswith("test_metadata_preflight_")]
           assert len(cases) == 22, len(cases)
           assert all(not any(c.find(tag) is not None for tag in ("failure", "error", "skipped")) for c in cases)
           print(f"All {len(cases)} consolidated metadata regression cases passed")
           PY
-      - name: Run unit tests
+      - name: Unit tests
         if: matrix.redis == '8.4'
         run: poetry run pytest tests/unit_tests/ -q -ra
-      - name: Verify prior-head failures
-        if: matrix.redis == '8.4'
+      - name: Lint and formatting
+        if: always() && matrix.redis == '8.4'
         run: |
-          git checkout HEAD^ -- langchain_redis/vectorstores.py
-          status=0
-          poetry run pytest tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py -k metadata_preflight --junitxml="$RUNNER_TEMP/original.xml" -q -ra || status=$?
-          git restore --source=HEAD --staged --worktree langchain_redis/vectorstores.py
-          test "$status" = 1
-          python - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-          root = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "original.xml")).getroot()
-          cases = list(root.iter("testcase"))
-          failed = [c.attrib["name"] for c in cases if c.find("failure") is not None]
-          errors = [c for c in cases if c.find("error") is not None]
-          assert len(cases) == 22 and not errors, (len(cases), len(errors))
-          assert len(failed) == 5, failed
-          assert sum("json_numeric_tuple" in c for c in failed) == 2
-          assert all(any(name in c for c in failed) for name in ("nullable_nested_numeric_array", "tag_with_unsupported_path", "preserved_tag_array"))
-          print("Five expected failures on previous PR head:", failed)
-          PY
-      - name: Lint
-        if: always() && matrix.redis == '8.4'
-        run: poetry run ruff check langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
-      - name: Formatting
-        if: always() && matrix.redis == '8.4'
-        run: poetry run ruff format --diff langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
+          poetry run ruff check langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py tests/unit_tests/test_vectorstores.py
+          poetry run ruff format --diff langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py tests/unit_tests/test_vectorstores.py
       - name: Types
         if: always() && matrix.redis == '8.4'
         run: poetry run mypy langchain_redis/vectorstores.py tests/conftest.py tests/integration_tests/test_vectorstores_hash.py tests/integration_tests/test_vectorstores_json.py
-      - name: Check dependency metadata
-        if: always() && matrix.redis == '8.4'
-        run: |
-          poetry check
-          poetry lock --check
